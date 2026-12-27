@@ -1,0 +1,22 @@
+.gradle/
+local.properties
+.idea/
+*.iml
+.DS_Store
+captures/
+build/
+app/.cxx/
+*.log
+.mimosa/
+.worktrees/
+
+# Local credentials, signing material and generated packages
+*.jks
+*.keystore
+keystore.properties
+.env
+.env.*
+*.apk
+*.aab
+deps/openssl/
+deps/ffmpeg-build/**/lib/pkgconfig/
