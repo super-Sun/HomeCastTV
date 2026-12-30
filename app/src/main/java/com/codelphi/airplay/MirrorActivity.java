@@ -48,6 +48,13 @@ public class MirrorActivity extends Activity {
             int state = NativeBridge.getServiceState();
             status.setText(state == NativeBridge.STATE_FAILED ? R.string.start_failed
                     : state == NativeBridge.STATE_READY ? R.string.waiting_for_connection : R.string.initializing);
+            if (state == NativeBridge.STATE_READY) {
+                status.setText(AirPlayService.isDlnaReady() ? "AirPlay / DLNA 已就绪 · 等待连接" : "AirPlay 已就绪 · DLNA 启动中");
+            } else if (AirPlayService.isDlnaReady()) {
+                status.setText(state == NativeBridge.STATE_FAILED ? "DLNA 已就绪 · AirPlay 连接失败" : "DLNA 已就绪 · AirPlay 启动中");
+            }
+            if (!active && state == NativeBridge.STATE_READY && NativeBridge.isAudioConnected())
+                status.setText(R.string.waiting_video);
             boolean mediaError = !active && MediaReceiver.getError() != null;
             if (mediaError) status.setText(MediaReceiver.getError());
             boolean failed = state == NativeBridge.STATE_FAILED || mediaError;
@@ -207,10 +214,11 @@ public class MirrorActivity extends Activity {
     private void updateStreamPanel(StreamInfo mirror) {
         boolean direct = MediaReceiver.isActive();
         streamTitle.setText(direct
-                ? MediaReceiver.isDetached() ? "视频直投 · 独立直播" : "视频直投 · 流信息"
+                ? MediaReceiver.isDlna() ? "DLNA 视频直投 · 流信息"
+                : MediaReceiver.isDetached() ? "AirPlay 视频直投 · 独立直播" : "AirPlay 视频直投 · 流信息"
                 : "屏幕镜像 · 流信息");
         streamLiveControls.setVisibility(direct ? View.VISIBLE : View.GONE);
-        boolean live = direct && MediaReceiver.isLive();
+        boolean live = direct && !MediaReceiver.isDlna() && MediaReceiver.isLive();
         streamKeep.setVisibility(live ? View.VISIBLE : View.GONE);
         boolean keep = live && MediaReceiver.keepLivePlaying();
         streamKeep.setText(keep ? "独立直播：开" : "独立直播：关");

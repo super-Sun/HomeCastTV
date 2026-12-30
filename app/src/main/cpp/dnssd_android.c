@@ -106,4 +106,11 @@ void dnssd_set_airplay_features(dnssd_t *dnssd, int bit, int val) {
     dnssd->features2 = (unsigned long) (features >> 32);
 }
 uint64_t dnssd_get_airplay_features(dnssd_t *dnssd) { return ((uint64_t) dnssd->features2) << 32 | dnssd->features1; }
-void dnssd_set_pk(dnssd_t *dnssd, char *pk_str) { dnssd->pk = pk_str; }
+void dnssd_set_pk(dnssd_t *dnssd, char *pk_str) {
+    if (!dnssd) return;
+    /* raop owns the provided key buffer and destroys it before dnssd.
+       Keep a private copy so dnssd_destroy only frees its own storage. */
+    char *copy = pk_str ? strdup(pk_str) : NULL;
+    free(dnssd->pk);
+    dnssd->pk = copy;
+}

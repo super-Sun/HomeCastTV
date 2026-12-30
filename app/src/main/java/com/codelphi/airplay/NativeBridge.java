@@ -29,6 +29,7 @@ public class NativeBridge {
     private static final AudioSink audioSink = new AudioSink();
     private static volatile long lastVideoFrame = 0;
     private static volatile boolean sessionActive;
+    private static volatile boolean audioConnected;
     private static volatile boolean videoH265;
 
     public static void setListener(Listener l) { listener = l; }
@@ -56,6 +57,7 @@ public class NativeBridge {
     }
 
     public static void cPushVideo(byte[] nal, int len, boolean h265, long ptsUs) {
+        if (!sessionActive) audioConnected = false;
         if (MediaReceiver.isActive()) MediaReceiver.stop();
         videoH265 = h265;
         boolean wasIdle = !sessionActive;
@@ -70,6 +72,7 @@ public class NativeBridge {
 
     public static void cSessionEnd() {
         android.util.Log.i("NativeBridge", "镜像会话结束");
+        audioConnected = false;
         lastVideoFrame = 0;
         sessionActive = false;
         audioSink.stop();
@@ -80,6 +83,8 @@ public class NativeBridge {
 
     /** 距最后一帧视频的时间（毫秒）；0 表示从未收到 */
     public static boolean isSessionActive() { return sessionActive; }
+
+    public static boolean isAudioConnected() { return audioConnected; }
 
     public static long videoIdleMs() {
         return lastVideoFrame == 0 ? Long.MAX_VALUE : System.currentTimeMillis() - lastVideoFrame;
@@ -97,6 +102,7 @@ public class NativeBridge {
             MediaReceiver.stop();
         }
         if ((ct == 8 || ct == 2) && surface != null) audioSink.start(ct);
+        if (ct == 2 && !MediaReceiver.isActive() && !sessionActive) audioConnected = true;
     }
 
     public static void cPushAudio(byte[] frame, int len, byte ct, long ptsUs) {
@@ -120,10 +126,15 @@ public class NativeBridge {
         }
     }
 
-    public static void cMediaPlay(String location, float seconds, String session) {
+    static void prepareMediaSwitch() {
+        audioConnected = false;
         audioSink.stop();
         videoSink.endSession();
         sessionActive = false;
+    }
+
+    public static void cMediaPlay(String location, float seconds, String session) {
+        prepareMediaSwitch();
         MediaReceiver.play(location, seconds, session);
     }
 

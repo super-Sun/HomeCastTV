@@ -13,8 +13,8 @@ android {
         minSdk 24
         multiDexEnabled false
         targetSdk 34
-        versionCode 13
-        versionName '1.4.3'
+        versionCode 16
+        versionName '1.5.0'
 
         ndk { abiFilters 'armeabi-v7a', 'arm64-v8a' }
 

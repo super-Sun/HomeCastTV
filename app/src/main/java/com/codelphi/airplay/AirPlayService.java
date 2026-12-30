@@ -33,6 +33,12 @@ public class AirPlayService extends Service implements NativeBridge.Listener {
     private VideoProfile serviceProfile;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private Runnable registerTimeout;
+    private static volatile DlnaReceiver dlnaReceiver;
+
+    static boolean isDlnaReady() {
+        DlnaReceiver receiver = dlnaReceiver;
+        return receiver != null && receiver.isReady();
+    }
 
     public static void start(Context context) {
         Intent intent = new Intent(context, AirPlayService.class);
@@ -51,7 +57,7 @@ public class AirPlayService extends Service implements NativeBridge.Listener {
         /* 开机自启后用户再打开界面时会重复进入：服务已在运行且就绪时不重置状态 */
         boolean fresh = !running;
         running = true;
-        startForeground(NOTIF_ID, notif("AirPlay 接收端运行中"));
+        startForeground(NOTIF_ID, notif("AirPlay / DLNA 接收端运行中"));
         NativeBridge.setListener(this);
         String name = intent != null ? intent.getStringExtra("name") : null;
         String mac = intent != null ? intent.getStringExtra("mac") : null;
@@ -69,6 +75,11 @@ public class AirPlayService extends Service implements NativeBridge.Listener {
         }
         serviceName = name;
         serviceProfile = profile;
+        if (dlnaReceiver == null || !name.equals(dlnaReceiver.getName())) {
+            if (dlnaReceiver != null) dlnaReceiver.stop();
+            dlnaReceiver = new DlnaReceiver(this, name);
+            dlnaReceiver.start();
+        }
         NativeBridge.getVideoSink().setProfile(profile);
 
         NativeBridge.nativeSetInfo(name, mac, VideoSink.isH265Supported(), profile.width, profile.height, profile.fps);
@@ -82,8 +93,7 @@ public class AirPlayService extends Service implements NativeBridge.Listener {
             running = false;
             android.util.Log.e("AirPlay", "原生 AirPlay 服务启动失败");
             NativeBridge.setServiceState(NativeBridge.STATE_FAILED);
-            stopForeground(true);
-            stopSelf();
+            // DLNA is independent of the native AirPlay receiver and can remain available.
             return START_NOT_STICKY;
         }
         armRegisterTimeout();
@@ -202,6 +212,9 @@ public class AirPlayService extends Service implements NativeBridge.Listener {
     @Override
     public void onDestroy() {
         running = false;
+        DlnaReceiver receiver = dlnaReceiver;
+        dlnaReceiver = null;
+        if (receiver != null) receiver.stop();
         MediaReceiver.stop();
         mainHandler.removeCallbacksAndMessages(null);
         NativeBridge.nativeStop();

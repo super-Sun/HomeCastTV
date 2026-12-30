@@ -50,6 +50,8 @@ final class MediaReceiver {
     private static volatile double[] snapshot = STOPPED;
     private static volatile boolean active;
     private static volatile boolean detached;
+    private static volatile boolean dlna;
+    private static float dlnaVolume = 1f;
     private static volatile String error;
     private static Listener listener;
     private static Surface surface;
@@ -70,6 +72,8 @@ final class MediaReceiver {
 
     private MediaReceiver() {}
     static boolean isActive() { return active; }
+    static boolean isDlna() { return active && dlna; }
+    static boolean ownsDlna(String session) { return isDlna() && session != null && session.equals(activeSession); }
     static String getError() { return error; }
     static double[] getInfo(String session) {
         return (detached || !matchesSession(session) ? STOPPED : snapshot).clone();
@@ -77,7 +81,7 @@ final class MediaReceiver {
 
     private static boolean matchesSession(String session) {
         String current = activeSession;
-        return session == null || session.isEmpty() || current == null || current.isEmpty() || current.equals(session);
+        return !dlna && (session == null || session.isEmpty() || current == null || current.isEmpty() || current.equals(session));
     }
 
     /** Diagnostic ID only; never log signed URLs or raw session identifiers. */
@@ -113,33 +117,76 @@ final class MediaReceiver {
         else if (active) startIfReady();
     }
 
-    static void play(String location, float position, String session) {
+    static boolean validMediaUri(String location) {
+        if (location == null || location.length() > 16384) return false;
         Uri address = Uri.parse(location);
         String scheme = address.getScheme();
-        if (address.getHost() == null || (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))) return;
-        MAIN.post(() -> {
-            boolean sameAddress = location.equals(requestedUrl);
-            switchingLive = active && (isLive() || detached);
-            playGeneration++;
-            playStartedAt = SystemClock.elapsedRealtime();
-            Log.i("MediaReceiver", "播放请求 #" + playGeneration + " 会话=" + fingerprint(session)
-                    + " 地址=" + fingerprint(location) + " 路径=" + fingerprint(address.getEncodedPath())
-                    + " 重复地址=" + sameAddress);
-            // Even the same URL can represent a refreshed live playlist. Recreate
-            // its media source, timeline and decoder on every new Play request.
-            releasePlayer();
-            detached = false;
-            activeSession = session;
-            requestedUrl = location;
-            startSeconds = Math.max(0f, position);
-            shouldPlay = true;
-            triedHls = false;
-            error = null;
-            active = true;
-            snapshot = new double[]{0, 0, 0, 0, 1};
-            notifyState();
-            startIfReady();
-        });
+        return address.getHost() != null && ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme));
+    }
+
+    static void play(String location, float position, String session) {
+        if (!validMediaUri(location)) return;
+        MAIN.post(() -> beginPlayback(location, position, session, false, true));
+    }
+
+    // DLNA controls run on the player's main looper so SetURI/Play/Stop remain ordered.
+    static void prepareDlna(String location, float position, String session, float volume, boolean autoPlay) {
+        NativeBridge.prepareMediaSwitch();
+        dlnaVolume = volume;
+        beginPlayback(location, position, session, true, autoPlay);
+    }
+
+    static void setDlnaPlaying(String session, boolean playing) {
+        if (!ownsDlna(session)) return;
+        shouldPlay = playing;
+        if (player != null) player.setPlayWhenReady(playing);
+        refreshSnapshot();
+    }
+
+    static void seekDlna(String session, float seconds) {
+        if (!ownsDlna(session)) return;
+        startSeconds = Math.max(0, seconds);
+        if (player != null) player.seekTo((long) (startSeconds * 1000));
+        refreshSnapshot();
+    }
+
+    static void stopDlna(String session) {
+        if (ownsDlna(session)) stopOnMain();
+    }
+
+    static void setDlnaVolume(float volume) {
+        dlnaVolume = volume;
+        if (isDlna() && player != null) player.setVolume(volume);
+    }
+
+    static double[] dlnaInfo(String session) {
+        if (!ownsDlna(session)) return STOPPED.clone();
+        refreshSnapshot();
+        return snapshot.clone();
+    }
+
+    private static void beginPlayback(String location, float position, String session, boolean fromDlna, boolean autoPlay) {
+        Uri address = Uri.parse(location);
+        boolean sameAddress = location.equals(requestedUrl);
+        switchingLive = !fromDlna && active && (isLive() || detached);
+        playGeneration++;
+        playStartedAt = SystemClock.elapsedRealtime();
+        Log.i("MediaReceiver", (fromDlna ? "DLNA" : "AirPlay") + " 播放请求 #" + playGeneration
+                + " 会话=" + fingerprint(session) + " 地址=" + fingerprint(location)
+                + " 路径=" + fingerprint(address.getEncodedPath()) + " 重复地址=" + sameAddress);
+        releasePlayer();
+        detached = false;
+        dlna = fromDlna;
+        activeSession = session;
+        requestedUrl = location;
+        startSeconds = Math.max(0f, position);
+        shouldPlay = autoPlay;
+        triedHls = false;
+        error = null;
+        active = true;
+        snapshot = new double[]{0, 0, 0, 0, 1};
+        notifyState();
+        startIfReady();
     }
 
     private static void startIfReady() {
@@ -158,6 +205,7 @@ final class MediaReceiver {
             ExoPlayer instance = new ExoPlayer.Builder(App.get(), inputMetrics.renderers(App.get())).setTrackSelector(selector)
                     .setMediaSourceFactory(sources).setBandwidthMeter(meter).build();
             player = instance;
+            if (dlna) instance.setVolume(dlnaVolume);
             instance.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                     .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true);
             instance.setVideoSurface(surface);
@@ -419,6 +467,7 @@ final class MediaReceiver {
         active = false;
         activeSession = null;
         detached = false;
+        dlna = false;
         snapshot = STOPPED;
         notifyState();
     }
